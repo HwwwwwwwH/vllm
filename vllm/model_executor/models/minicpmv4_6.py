@@ -69,7 +69,7 @@ from .minicpmv import (
     _image_kwargs_from_video,
 )
 from .module_mapping import MultiModelKeys
-from .qwen3_5 import Qwen3_5ForCausalLM
+from .qwen3_5 import Qwen3_5ForCausalLM, Qwen3_5MoeForCausalLM
 from .utils import (
     AutoWeightsLoader,
     WeightsMapper,
@@ -1569,9 +1569,13 @@ class MiniCPMV4_6ForConditionalGeneration(
         # picks up the expected text config when introspecting the hf config.
         with self._mark_language_model(vllm_config):
             saved_model_type = config.model_type
-            config.model_type = "qwen3_5_text"
+            is_moe = (
+                vllm_config.model_config.hf_text_config.model_type == "qwen3_5_moe_text"
+            )
+            text_model = Qwen3_5MoeForCausalLM if is_moe else Qwen3_5ForCausalLM
+            config.model_type = "qwen3_5_moe_text" if is_moe else "qwen3_5_text"
             try:
-                self.language_model = Qwen3_5ForCausalLM(
+                self.language_model = text_model(
                     vllm_config=vllm_config,
                     prefix=maybe_prefix(prefix, "language_model"),
                 )

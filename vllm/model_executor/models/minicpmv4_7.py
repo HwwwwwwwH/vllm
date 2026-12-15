@@ -123,6 +123,8 @@ def _sequential_positions(seq_len: int) -> torch.Tensor:
     dummy_inputs=MiniCPMVDummyInputsBuilder,
 )
 class MiniCPMV4_7ForConditionalGeneration(MiniCPMV4_6ForConditionalGeneration):
+    _canvas_includes_newline = True
+
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         super().__init__(vllm_config=vllm_config, prefix=prefix)
         self._init_canvas_mrope(vllm_config)
@@ -196,7 +198,7 @@ class MiniCPMV4_7ForConditionalGeneration(MiniCPMV4_6ForConditionalGeneration):
         if (
             not getattr(self, "_uses_canvas_mrope", False)
             or self._canvas_special_ids is None
-            or not mm_features
+            or not any(f.modality in ("image", "video") for f in mm_features)
         ):
             return _sequential_positions(seq_len), 0
 
@@ -251,6 +253,7 @@ class MiniCPMV4_7ForConditionalGeneration(MiniCPMV4_6ForConditionalGeneration):
                 image_bounds,
                 target_sizes,
                 self._canvas_special_ids,
+                include_newline=self._canvas_includes_newline,
             )
         except Exception:
             logger.warning(
@@ -326,7 +329,13 @@ def build_image_bounds(
 
 
 def _compute_canvas_single(
-    input_ids, position_ids_2d, image_bound, target_sizes, special_token_ids
+    input_ids,
+    position_ids_2d,
+    image_bound,
+    target_sizes,
+    special_token_ids,
+    *,
+    include_newline=True,
 ):
     # Inference always handles one unpadded sequence. The packed (cu_seqlens)
     # form below is kept only to mirror the transformers reference
@@ -340,6 +349,7 @@ def _compute_canvas_single(
         target_sizes,
         input_ids.unsqueeze(0),
         special_token_ids,
+        include_newline=include_newline,
     )[:, 0, :]
 
 
@@ -527,6 +537,8 @@ def _compute_canvas_packed(
     target_sizes,
     input_ids,
     special_token_ids,
+    *,
+    include_newline=True,
 ):
     if position_ids_2d.ndim == 1:
         position_ids_2d = position_ids_2d.unsqueeze(0)
@@ -564,10 +576,12 @@ def _compute_canvas_packed(
     newline_id = special_token_ids.get("newline_id")
     gap_ok_ids = structural_ids | ({newline_id} if newline_id is not None else set())
 
+    span_end_ids = gap_ok_ids if include_newline else structural_ids
+
     def _group_end_pos(g, s_end):
         """First position after a group's trailing structural tokens.
 
-        Matches the transformers reference, which closes a span over every
+        V4.7 matches the transformers reference, which closes a span over every
         marker in `markers` -- newlines included. The chat template joins
         content parts with `\\n`, so an image followed by text always ends with
         one; leaving it out moves that newline out of the canvas and pushes
@@ -575,7 +589,7 @@ def _compute_canvas_packed(
         """
         le = g["slices"][-1][1] if g["slices"] else g["thumbnail"][1]
         ge = le
-        while ge < s_end and ids_flat[ge].item() in gap_ok_ids:
+        while ge < s_end and ids_flat[ge].item() in span_end_ids:
             ge += 1
         return min(ge, s_end)
 

@@ -348,3 +348,17 @@ def test_minicpmv4_7_startup_and_multislice_image_varlen(vllm_runner):
 
     assert len(outputs) == 1
     assert len(outputs[0].outputs[0].token_ids) > 0
+
+
+def test_omni_canvas_newline_starts_text_span():
+    """O5 treats the newline following an image as sequential text."""
+    tokens = torch.tensor([_TEXT, _IM_START, _IMAGE_PAD, _IM_END, _NEWLINE, _TEXT])
+    positions = _compute_canvas_single(
+        tokens,
+        torch.arange(len(tokens)),
+        build_image_bounds(tokens, _CANVAS_IDS),
+        torch.tensor([[4, 4]]),
+        _CANVAS_IDS,
+        include_newline=False,
+    )
+    assert positions[:, -2:].tolist() == [[3, 4]] * 3

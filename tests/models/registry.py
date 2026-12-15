@@ -1162,6 +1162,9 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         min_transformers_version="5.21.0",
         is_available_online=False,
     ),
+    "MiniCPMO5ForConditionalGeneration": _HfExamplesInfo(
+        "openbmb/MiniCPM-o-5_0", trust_remote_code=True, is_available_online=False
+    ),
     "MiniCPMV": _HfExamplesInfo(
         "openbmb/MiniCPM-Llama3-V-2_5",
         extras={

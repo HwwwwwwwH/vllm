@@ -58,6 +58,7 @@ from .interfaces import (
     _require_is_multimodal,
 )
 from .minicpmv import (
+    _I,
     _MAX_FRAMES_PER_VIDEO,
     MiniCPMVDummyInputsBuilder,
     MiniCPMVImageEmbeddingInputs,
@@ -235,7 +236,7 @@ def _scoped_mm_kwarg(
     return None
 
 
-class MiniCPMV4_6MultiModalProcessor(MiniCPMVMultiModalProcessor):
+class MiniCPMV4_6MultiModalProcessor(MiniCPMVMultiModalProcessor[_I]):
     def _resolve_downsample_mode(
         self,
         mm_kwargs: Mapping[str, object],

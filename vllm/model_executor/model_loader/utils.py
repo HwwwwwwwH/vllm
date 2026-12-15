@@ -425,6 +425,7 @@ def get_model_architecture(model_config: ModelConfig) -> tuple[type[nn.Module], 
             model_config.runner_type,
             model_config.trust_remote_code,
             model_config.model_impl,
+            str(getattr(model_config.hf_config, "version", None)),
             tuple(getattr(model_config.hf_config, "architectures", None) or []),
         )
     )

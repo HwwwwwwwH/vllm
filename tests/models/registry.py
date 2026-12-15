@@ -1151,6 +1151,10 @@ _MULTIMODAL_EXAMPLE_MODELS = {
     ),
     "MiniCPMO": _HfExamplesInfo(
         "openbmb/MiniCPM-o-2_6",
+        extras={
+            "4.5": "openbmb/MiniCPM-o-4_5",
+            "5.0": "openbmb/MiniCPM-o-5_0",
+        },
         trust_remote_code=True,
         max_transformers_version="4.57",
         transformers_version_reason={
@@ -1161,9 +1165,6 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         "openbmb/MiniCPM-OCR-1.0",
         min_transformers_version="5.21.0",
         is_available_online=False,
-    ),
-    "MiniCPMO5ForConditionalGeneration": _HfExamplesInfo(
-        "openbmb/MiniCPM-o-5_0", trust_remote_code=True, is_available_online=False
     ),
     "MiniCPMV": _HfExamplesInfo(
         "openbmb/MiniCPM-Llama3-V-2_5",

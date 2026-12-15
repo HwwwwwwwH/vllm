@@ -14,7 +14,7 @@ from vllm.multimodal.inputs import MultiModalFieldConfig
 
 from .interfaces import MultiModalEmbeddings
 from .minicpmo import (
-    MiniCPMOBaseModel,
+    MiniCPMOAudioMixin,
     MiniCPMODummyInputsBuilder,
     MiniCPMOMultiModalProcessor,
     MiniCPMOProcessingInfo,
@@ -28,7 +28,7 @@ from .minicpmv4_7 import (
 )
 from .module_mapping import MultiModelKeys
 from .qwen3_5 import Qwen3_5_MoeMixtureOfExperts
-from .utils import WeightsMapper
+from .utils import WeightsMapper, maybe_prefix
 
 
 class MiniCPMO5ImageProcessor(MiniCPMV4_6ImageProcessor):
@@ -82,16 +82,16 @@ class MiniCPMO5ProcessingInfo(MiniCPMOProcessingInfo, MiniCPMV4_7ProcessingInfo)
 
 
 class MiniCPMO5MultiModalProcessor(
-    MiniCPMOMultiModalProcessor, MiniCPMV4_7MultiModalProcessor
+    MiniCPMOMultiModalProcessor, MiniCPMV4_7MultiModalProcessor[MiniCPMOProcessingInfo]
 ):
     def _get_mm_fields_config(
         self, hf_inputs, hf_processor_mm_kwargs: Mapping[str, object]
     ) -> Mapping[str, MultiModalFieldConfig]:
         fields = _minicpmo_field_config(hf_inputs)
         fields.update(
-            MiniCPMV4_7MultiModalProcessor._get_mm_fields_config(
-                self, hf_inputs, hf_processor_mm_kwargs
-            )
+            MiniCPMV4_7MultiModalProcessor[
+                MiniCPMOProcessingInfo
+            ]._get_mm_fields_config(self, hf_inputs, hf_processor_mm_kwargs)
         )
         return fields
 
@@ -101,8 +101,8 @@ class MiniCPMO5MultiModalProcessor(
     info=MiniCPMO5ProcessingInfo,
     dummy_inputs=MiniCPMODummyInputsBuilder,
 )
-class MiniCPMO5ForConditionalGeneration(
-    MiniCPMOBaseModel,
+class MiniCPMO5_0(
+    MiniCPMOAudioMixin,
     MiniCPMV4_7ForConditionalGeneration,
     Qwen3_5_MoeMixtureOfExperts,
 ):
@@ -126,6 +126,10 @@ class MiniCPMO5ForConditionalGeneration(
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
         self.embed_dim = vllm_config.model_config.hf_text_config.hidden_size
         super().__init__(vllm_config=vllm_config, prefix=prefix)
+        with self._mark_tower_model(vllm_config, "audio"):
+            self.apm = self.init_audio_module(
+                vllm_config=vllm_config, prefix=maybe_prefix(prefix, "apm")
+            )
         self.set_moe_parameters()
 
     @classmethod

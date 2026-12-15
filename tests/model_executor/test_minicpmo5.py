@@ -1,19 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-import re
-
+import regex as re
 from PIL import Image
 
 from vllm.assets.audio import AudioAsset
-from vllm.model_executor.models.minicpmo5 import MiniCPMO5ForConditionalGeneration
+from vllm.model_executor.models.minicpmo5 import MiniCPMO5_0
 from vllm.sampling_params import SamplingParams
 from vllm.transformers_utils.utils import maybe_model_redirect
 
 
+def test_minicpmo_version_dispatch(tmp_path):
+    """A shared HF architecture must not share model capabilities across versions."""
+    from transformers import Qwen3_5MoeTextConfig
+
+    from vllm.config import ModelConfig
+    from vllm.model_executor.model_loader.utils import get_model_cls
+    from vllm.model_executor.models.minicpmo import MiniCPMO
+
+    # Registry inspection only needs the architecture and version, not weights.
+    Qwen3_5MoeTextConfig(architectures=["MiniCPMO"]).save_pretrained(tmp_path)
+    for version in (None, "4.5", "5.0", 5.0, "5.0.0", "2.6"):
+        config = ModelConfig(
+            model=str(tmp_path),
+            skip_tokenizer_init=True,
+            hf_overrides={"version": version} if version is not None else {},
+        )
+        is_o5 = version in ("5.0", 5.0, "5.0.0")
+        assert config.architecture == "MiniCPMO"
+        assert config.is_hybrid is is_o5
+        assert get_model_cls(config) is (MiniCPMO5_0 if is_o5 else MiniCPMO)
+
+
 def test_minicpmo5_weight_mapping():
     """The window merger has unused SigLIP weights alongside its active MLP."""
-    mapper = MiniCPMO5ForConditionalGeneration.hf_to_vllm_mapper
+    mapper = MiniCPMO5_0.hf_to_vllm_mapper
     assert mapper.apply_list(
         [
             "llm.model.layers.0.mlp.experts.gate_up_proj",

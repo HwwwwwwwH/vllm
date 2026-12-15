@@ -680,42 +680,13 @@ else:
     _MiniCPMOBaseModelBase = object
 
 
-class MiniCPMOBaseModel(_MiniCPMOBaseModelBase):
-    """Base mixin class for MiniCPM-O models with audio support."""
+class MiniCPMOAudioMixin:
+    """Audio tower shared by the legacy and Qwen3.5 vision backbones."""
 
-    # Unlike the vision-only MiniCPM-V models, audio weights are loaded here.
-    hf_to_vllm_mapper = WeightsMapper(orig_to_new_prefix={"tts": None})
-
-    packed_modules_mapping = {
-        "qkv_proj": [
-            "q_proj",
-            "k_proj",
-            "v_proj",
-        ],
-        "gate_up_proj": [
-            "gate_proj",
-            "up_proj",
-        ],
-    }
-
-    @classmethod
-    def get_placeholder_str(cls, modality: str, i: int) -> str | None:
-        if modality.startswith("image"):
-            return "(<image>./</image>)"
-        if modality.startswith("video"):
-            return "(<video>./</video>)"
-        if modality.startswith("audio"):
-            return "(<audio>./</audio>)"
-
-        raise ValueError("Only image, video or audio modality is supported")
-
-    def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
-        super().__init__(vllm_config=vllm_config, prefix=prefix)
-
-        with self._mark_tower_model(vllm_config, "audio"):
-            self.apm = self.init_audio_module(
-                vllm_config=vllm_config, prefix=maybe_prefix(prefix, "apm")
-            )
+    if TYPE_CHECKING:
+        config: Any
+        embed_dim: int
+        apm: MiniCPMWhisperEncoder
 
     def init_audio_module(self, *, vllm_config: VllmConfig, prefix: str = ""):
         # Do not use parameters temporarily
@@ -730,12 +701,6 @@ class MiniCPMOBaseModel(_MiniCPMOBaseModelBase):
         )
         self.audio_encoder_layer = -1
         return model
-
-    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
-        loader = AutoWeightsLoader(self)
-        loaded = loader.load_weights(weights, mapper=self.hf_to_vllm_mapper)
-        self._ensure_resampler_device()
-        return loaded
 
     def subsequent_chunk_mask(
         self,
@@ -895,6 +860,60 @@ class MiniCPMOBaseModel(_MiniCPMOBaseModelBase):
             audio_feature_lens=audio_feature_lens,
         )
 
+    def _process_audio_input(
+        self,
+        audio_input: MiniCPMOAudioInputs,
+    ) -> torch.Tensor | list[torch.Tensor]:
+        if audio_input["type"] == "audio_embeds":
+            return audio_input["audio_embeds"]
+
+        assert isinstance(audio_input, MiniCPMOAudioFeatureInputs)
+        return self.get_audio_hidden_states(audio_input)
+
+
+class MiniCPMOBaseModel(MiniCPMOAudioMixin, _MiniCPMOBaseModelBase):
+    """Base mixin class for MiniCPM-O models with audio support."""
+
+    # Unlike the vision-only MiniCPM-V models, audio weights are loaded here.
+    hf_to_vllm_mapper = WeightsMapper(orig_to_new_prefix={"tts": None})
+
+    packed_modules_mapping = {
+        "qkv_proj": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+        ],
+        "gate_up_proj": [
+            "gate_proj",
+            "up_proj",
+        ],
+    }
+
+    @classmethod
+    def get_placeholder_str(cls, modality: str, i: int) -> str | None:
+        if modality.startswith("image"):
+            return "(<image>./</image>)"
+        if modality.startswith("video"):
+            return "(<video>./</video>)"
+        if modality.startswith("audio"):
+            return "(<audio>./</audio>)"
+
+        raise ValueError("Only image, video or audio modality is supported")
+
+    def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
+        super().__init__(vllm_config=vllm_config, prefix=prefix)
+
+        with self._mark_tower_model(vllm_config, "audio"):
+            self.apm = self.init_audio_module(
+                vllm_config=vllm_config, prefix=maybe_prefix(prefix, "apm")
+            )
+
+    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+        loader = AutoWeightsLoader(self)
+        loaded = loader.load_weights(weights, mapper=self.hf_to_vllm_mapper)
+        self._ensure_resampler_device()
+        return loaded
+
     def _parse_and_validate_multimodal_inputs(
         self, **kwargs: object
     ) -> MiniCPMOMultiModalInputs:
@@ -912,16 +931,6 @@ class MiniCPMOBaseModel(_MiniCPMOBaseModelBase):
                 modalities["audios"] = self._parse_and_validate_audio_input(**kwargs)
 
         return modalities
-
-    def _process_audio_input(
-        self,
-        audio_input: MiniCPMOAudioInputs,
-    ) -> torch.Tensor | list[torch.Tensor]:
-        if audio_input["type"] == "audio_embeds":
-            return audio_input["audio_embeds"]
-
-        assert isinstance(audio_input, MiniCPMOAudioFeatureInputs)
-        return self.get_audio_hidden_states(audio_input)
 
     def _process_multimodal_inputs(self, modalities: Mapping[str, object]):
         base_modalities: MiniCPMVMultiModalInputs = {}
@@ -991,6 +1000,7 @@ class MiniCPMO(MiniCPMOBaseModel, MiniCPMV2_6):
     Different versions use different LLM backbones:
     - Version 2.6: Uses Qwen2
     - Version 4.5: Uses Qwen3
+    - Version 5.0: Uses Qwen3.5 MoE and canvas M-RoPE
     """
 
     def __new__(cls, *, vllm_config: VllmConfig, prefix: str = ""):
@@ -1011,8 +1021,14 @@ class MiniCPMO(MiniCPMOBaseModel, MiniCPMV2_6):
             # Default to 2.6 for backward compatibility
             version_values = (2, 6)
 
-        # Dispatch class based on version
-        if len(version_values) == 2:
+        # vLLM resolves 5.0 before processor creation. Also support direct
+        # construction without importing the MoE backbone for older checkpoints.
+        if version_values == (5, 0):
+            from .minicpmo5 import MiniCPMO5_0
+
+            instance_cls = MiniCPMO5_0
+
+        elif len(version_values) == 2:
             version_key = (version_values[0], version_values[1])
             instance_cls = _MINICPMO_SUPPORT_VERSION.get(version_key)
         else:
@@ -1023,7 +1039,7 @@ class MiniCPMO(MiniCPMOBaseModel, MiniCPMV2_6):
             )
             raise ValueError(
                 f"Currently, MiniCPMO only supports versions "
-                f"{supported_versions}. Got version: {version_values}"
+                f"{supported_versions}, 5.0. Got version: {version_values}"
             )
 
         return instance_cls(vllm_config=vllm_config, prefix=prefix)

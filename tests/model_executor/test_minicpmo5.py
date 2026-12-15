@@ -18,16 +18,19 @@ def test_minicpmo_version_dispatch(tmp_path):
     from vllm.model_executor.model_loader.utils import get_model_cls
     from vllm.model_executor.models.minicpmo import MiniCPMO
 
-    # Registry inspection only needs the architecture and version, not weights.
+    # Use the 5.0 text backbone locally without loading checkpoint code.
     Qwen3_5MoeTextConfig(architectures=["MiniCPMO"]).save_pretrained(tmp_path)
     for version in (None, "4.5", "5.0", 5.0, "5.0.0", "2.6"):
+        overrides = {"model_type": "minicpmo"}
+        if version is not None:
+            overrides["version"] = version
         config = ModelConfig(
             model=str(tmp_path),
             skip_tokenizer_init=True,
-            hf_overrides={"version": version} if version is not None else {},
+            hf_overrides=overrides,
         )
         is_o5 = version in ("5.0", 5.0, "5.0.0")
-        assert config.architecture == "MiniCPMO"
+        assert config.architecture == ("MiniCPMO5_0" if is_o5 else "MiniCPMO")
         assert config.is_hybrid is is_o5
         assert get_model_cls(config) is (MiniCPMO5_0 if is_o5 else MiniCPMO)
 

@@ -1000,7 +1000,6 @@ class MiniCPMO(MiniCPMOBaseModel, MiniCPMV2_6):
     Different versions use different LLM backbones:
     - Version 2.6: Uses Qwen2
     - Version 4.5: Uses Qwen3
-    - Version 5.0: Uses Qwen3.5 MoE and canvas M-RoPE
     """
 
     def __new__(cls, *, vllm_config: VllmConfig, prefix: str = ""):
@@ -1021,14 +1020,8 @@ class MiniCPMO(MiniCPMOBaseModel, MiniCPMV2_6):
             # Default to 2.6 for backward compatibility
             version_values = (2, 6)
 
-        # vLLM resolves 5.0 before processor creation. Also support direct
-        # construction without importing the MoE backbone for older checkpoints.
-        if version_values == (5, 0):
-            from .minicpmo5 import MiniCPMO5_0
-
-            instance_cls = MiniCPMO5_0
-
-        elif len(version_values) == 2:
+        # Dispatch class based on version
+        if len(version_values) == 2:
             version_key = (version_values[0], version_values[1])
             instance_cls = _MINICPMO_SUPPORT_VERSION.get(version_key)
         else:
@@ -1039,7 +1032,7 @@ class MiniCPMO(MiniCPMOBaseModel, MiniCPMV2_6):
             )
             raise ValueError(
                 f"Currently, MiniCPMO only supports versions "
-                f"{supported_versions}, 5.0. Got version: {version_values}"
+                f"{supported_versions}. Got version: {version_values}"
             )
 
         return instance_cls(vllm_config=vllm_config, prefix=prefix)

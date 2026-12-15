@@ -548,6 +548,7 @@ _MULTIMODAL_MODELS = {
         "MiniMaxM3SparseForConditionalGeneration",
     ),
     "MiniCPMO": ("minicpmo", "MiniCPMO"),
+    "MiniCPMO5_0": ("minicpmo5", "MiniCPMO5_0"),
     "MiniCPMOcrForConditionalGeneration": (
         "minicpm_ocr",
         "MiniCPMOcrForConditionalGeneration",
@@ -1398,35 +1399,17 @@ class _ModelRegistry:
             f"Supported architectures: {all_supported_archs}"
         )
 
-    def _get_model(
-        self, model_arch: str, model_config: ModelConfig | None
-    ) -> _BaseRegisteredModel | None:
-        model = self.models.get(model_arch)
-        # Resolve versions with different processor and hybrid-state requirements
-        # before inspecting the model. Explicit model overrides take precedence.
-        if model_config is not None and isinstance(model, _LazyRegisteredModel):
-            versions = _MODEL_VERSIONS.get(model)
-            if versions:
-                version = getattr(model_config.hf_config, "version", None)
-                major_minor = ".".join(str(version).split(".")[:2])
-                return versions.get(major_minor, model)
-        return model
-
-    def _try_load_model_cls(
-        self, model_arch: str, model_config: ModelConfig | None = None
-    ) -> type[nn.Module] | None:
-        model = self._get_model(model_arch, model_config)
-        if model is None:
+    def _try_load_model_cls(self, model_arch: str) -> type[nn.Module] | None:
+        if model_arch not in self.models:
             return None
-        return _try_load_model_cls(model_arch, model)
 
-    def _try_inspect_model_cls(
-        self, model_arch: str, model_config: ModelConfig | None = None
-    ) -> _ModelInfo | None:
-        model = self._get_model(model_arch, model_config)
-        if model is None:
+        return _try_load_model_cls(model_arch, self.models[model_arch])
+
+    def _try_inspect_model_cls(self, model_arch: str) -> _ModelInfo | None:
+        if model_arch not in self.models:
             return None
-        return _try_inspect_model_cls(model_arch, model)
+
+        return _try_inspect_model_cls(model_arch, self.models[model_arch])
 
     def _try_resolve_transformers(
         self,
@@ -1580,7 +1563,7 @@ class _ModelRegistry:
 
         for arch in architectures:
             normalized_arch = self._normalize_arch(arch, model_config)
-            model_info = self._try_inspect_model_cls(normalized_arch, model_config)
+            model_info = self._try_inspect_model_cls(normalized_arch)
             if model_info is not None:
                 return (model_info, arch)
 
@@ -1634,7 +1617,7 @@ class _ModelRegistry:
 
         for arch in architectures:
             normalized_arch = self._normalize_arch(arch, model_config)
-            model_cls = self._try_load_model_cls(normalized_arch, model_config)
+            model_cls = self._try_load_model_cls(normalized_arch)
             if model_cls is not None:
                 return (model_cls, arch)
 
@@ -1708,13 +1691,6 @@ def _resolve_module_name(mod_relname: str) -> str:
     if mod_relname.startswith("vllm."):
         return mod_relname
     return f"vllm.model_executor.models.{mod_relname}"
-
-
-_MODEL_VERSIONS = {
-    _LazyRegisteredModel(_resolve_module_name("minicpmo"), "MiniCPMO"): {
-        "5.0": _LazyRegisteredModel(_resolve_module_name("minicpmo5"), "MiniCPMO5_0"),
-    },
-}
 
 
 ModelRegistry = _ModelRegistry(

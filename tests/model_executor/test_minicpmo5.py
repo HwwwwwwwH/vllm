@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import numpy as np
+import pytest
 import regex as re
 from PIL import Image
 
@@ -33,6 +35,27 @@ def test_minicpmo_version_dispatch(tmp_path):
         assert config.architecture == ("MiniCPMO5_0" if is_o5 else "MiniCPMO")
         assert config.is_hybrid is is_o5
         assert get_model_cls(config) is (MiniCPMO5_0 if is_o5 else MiniCPMO)
+
+
+@pytest.mark.parametrize("model_id", ["openbmb/MiniCPM-o-4_5", "openbmb/MiniCPM-o-5_0"])
+def test_minicpmo_audio_prompt(model_id):
+    """Non-streaming chat wraps a multi-second clip in one pair of markers."""
+    from vllm.config import ModelConfig
+    from vllm.multimodal import MULTIMODAL_REGISTRY
+
+    config = ModelConfig(model=maybe_model_redirect(model_id), trust_remote_code=True)
+    processor = MULTIMODAL_REGISTRY.create_processor(config)
+    audio = np.zeros(33600, dtype=np.float32)  # 2.1 seconds at 16 kHz
+    result = processor(
+        "(<audio>./</audio>)",
+        mm_items=processor.info.parse_mm_data({"audio": [audio]}),
+        hf_processor_mm_kwargs={},
+    )
+    tokenizer = processor.info.get_tokenizer()
+    expected = "<|audio_start|>" + "<unk>" * 21 + "<|audio_end|>"
+    assert result["prompt_token_ids"] == tokenizer.encode(
+        expected, add_special_tokens=False
+    )
 
 
 def test_minicpmo5_weight_mapping():
@@ -96,6 +119,12 @@ def test_minicpmo5_mixed_audio_image(vllm_runner):
             },
             SamplingParams(temperature=0, max_tokens=64),
         )
+        tokenizer = runner.llm.get_tokenizer()
+        prompt_ids = transcript[0].prompt_token_ids
+        assert prompt_ids is not None
+        for marker in ("<|audio_start|>", "<|audio_end|>"):
+            marker_id = tokenizer.convert_tokens_to_ids(marker)
+            assert prompt_ids.count(marker_id) == 1
     assert re.search(r"\bred\b", outputs[0].outputs[0].text.lower())
     assert "little lamb" in transcript[0].outputs[0].text.lower()
 

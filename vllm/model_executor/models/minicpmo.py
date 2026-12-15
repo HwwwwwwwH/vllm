@@ -326,10 +326,14 @@ class MiniCPMOProcessingInfo(MiniCPMVProcessingInfo):
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
         return {**super().get_supported_mm_limits(), "audio": None}
 
+    def get_audio_chunk_input(self, mm_kwargs: Mapping[str, object]) -> bool:
+        # Non-streaming chat uses one pair of markers per clip from 4.5 on.
+        return bool(mm_kwargs.get("chunk_input", self.get_model_version() < (4, 5)))
+
     def get_audio_placeholder(
         self,
         audio_lens: int,
-        chunk_input: bool = True,
+        chunk_input: bool,
         chunk_length: int = 1,
     ) -> str:
         hf_processor = self.get_hf_processor()
@@ -409,18 +413,6 @@ class MiniCPMODummyInputsBuilder(MiniCPMVDummyInputsBuilder[MiniCPMOProcessingIn
 
 
 class MiniCPMOMultiModalProcessor(MiniCPMVMultiModalProcessor[MiniCPMOProcessingInfo]):
-    def get_audio_prompt_texts(
-        self,
-        audio_lens: int,
-        chunk_input: bool = True,
-        chunk_length: int = 1,
-    ) -> str:
-        return self.info.get_audio_placeholder(
-            audio_lens,
-            chunk_input=chunk_input,
-            chunk_length=chunk_length,
-        )
-
     def process_audios(
         self,
         mm_data: Mapping[str, object],
@@ -440,7 +432,10 @@ class MiniCPMOMultiModalProcessor(MiniCPMVMultiModalProcessor[MiniCPMOProcessing
             audio_inputs = self._call_hf_processor_on_prompts(
                 prompts=[self.info.audio_pattern] * len(parsed_audios),
                 mm_data={"audios": [[audio] for audio in parsed_audios]},
-                mm_kwargs={**mm_kwargs, "chunk_input": True},
+                mm_kwargs={
+                    **mm_kwargs,
+                    "chunk_input": self.info.get_audio_chunk_input(mm_kwargs),
+                },
                 out_keys={"audio_features", "audio_feature_lens"},
             )
 
@@ -516,10 +511,11 @@ class MiniCPMOMultiModalProcessor(MiniCPMVMultiModalProcessor[MiniCPMOProcessing
             else:
                 audio_len = audios.get_audio_length(item_idx)
 
+            chunk_input = self.info.get_audio_chunk_input(hf_processor_mm_kwargs)
             return PromptUpdateDetails.select_token_ids(
                 cached_encode(
                     tokenizer,
-                    self.get_audio_prompt_texts(audio_len),
+                    self.info.get_audio_placeholder(audio_len, chunk_input=chunk_input),
                     add_special_tokens=False,
                 ),
                 unk_token_ids,

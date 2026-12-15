@@ -106,8 +106,6 @@ class MiniCPMO5_0(
     MiniCPMV4_7ForConditionalGeneration,
     Qwen3_5_MoeMixtureOfExperts,
 ):
-    # O5 assigns newlines after an image to the following text span.
-    _canvas_includes_newline = False
     packed_modules_mapping = MiniCPMV4_7ForConditionalGeneration.packed_modules_mapping
     hf_to_vllm_mapper = WeightsMapper(
         orig_to_new_prefix={
